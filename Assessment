@@ -1,0 +1,717 @@
+******************************************************************************************************************
+                            Section A — Concept Application
+******************************************************************************************************************
+
+    Question: Explain what statelessness means in the context of REST and describe how this 
+              principle affects the way your food delivery API handles user session data between requests.
+    --------------------------------------------------------------------------------------------------------------
+
+        --> In REST (Representational State Transfer), 
+        --> statelessness means that the server does not store any client session information between requests. 
+        --> Every request sent by the client must contain all the information needed for the server to understand 
+            and process that request. 
+        
+        What Statelessness Means
+            => Each HTTP request is independent.
+            => The server does not remember previous requests from a client.
+            => Authentication and request-specific data must be included with every request.
+            => The server processes each request as if it is receiving it for the first time. 
+            
+        Example in a Food Delivery API
+
+            Suppose a user logs into a food delivery application.
+
+            Stateful Approach (Not RESTful)
+                -> User logs in.
+                -> Server creates a session and stores user information in memory.
+                -> Future requests rely on that stored session.
+            Stateless REST Approach
+                -> User logs in and receives a token (such as a JWT).
+                -> The client stores the token.
+                -> Every subsequent request includes the token in the Authorization header:
+                    GET /api/orders/
+                    Authorization: Bearer eyJhbGciOiJIUzI1NiIs...
+    
+    Question: Justify why ModelSerializer is the better choice for this use case, and describe at least
+              two specific field-level validations you would add to protect the data integrity of menu items.
+    --------------------------------------------------------------------------------------------------------------
+        --> ModelSerializer is the better choice because it is tightly integrated with Django models and automatically
+            handles common tasks, reducing development time and errors.
+
+            Why ModelSerializer is the Better Choice ::
+
+                1. Automatic Field Generation 
+                2. Built-in Create and Update Methods 
+                3. Model Validation 
+                4. Cleaner and More Maintainable Code
+    
+    Question: Explain how refactoring this to use a ModelViewSet with a DefaultRouter reduces URL
+            management overhead, and identify which HTTP methods are automatically handled by
+            ModelViewSet
+    --------------------------------------------------------------------------------------------------------------
+        --> Using a ModelViewSet together with a DefaultRouter in Django REST Framework makes your code shorter,
+            easier to maintain, and removes the need to manually create URLs for common CRUD operations.
+
+
+        Before (Using Separate Views)
+
+            Without ModelViewSet, you typically write separate views and URL patterns.
+
+            views.py
+                @api_view(['GET', 'POST'])
+                def student_list(request):
+                    pass
+
+                @api_view(['GET', 'PUT', 'DELETE'])
+                def student_detail(request, pk):
+                    pass
+
+            urls.py
+                urlpatterns = [
+                    path('students/', views.student_list),
+                    path('students/<int:pk>/', views.student_detail),
+                ]
+        
+        After (Using ModelViewSet + DefaultRouter) 
+
+            views.py
+                from rest_framework.viewsets import ModelViewSet
+                from .models import Student
+                from .serializers import StudentSerializer
+
+                class StudentViewSet(ModelViewSet):
+                    queryset = Student.objects.all()
+                    serializer_class = StudentSerializer
+
+            urls.py
+                from rest_framework.routers import DefaultRouter
+                from .views import StudentViewSet
+
+                router = DefaultRouter()
+                router.register(r'students', StudentViewSet)
+
+                urlpatterns = router.urls
+        
+        How DefaultRouter Reduces URL Management Overhead
+
+            --> DefaultRouter automatically generates all standard REST API URLs for the registered ViewSet.
+        
+        Benefits include:
+
+            Less code to write.
+            No duplicate URL definitions.
+            Easier maintenance.
+            Consistent RESTful URL structure.
+            Adding a new model usually requires only creating a ModelViewSet and registering it with the router.
+    
+    Question: Identify the most likely cause of this performance issue and justify which DRF
+            pagination class you would choose to fix it. Compare the trade-offs between
+            PageNumberPagination and CursorPagination for this scenario.
+    --------------------------------------------------------------------------------------------------------------
+        
+        --> when have lots of data to retrieve from db. that's why user wait so much time for whatch data. 
+            so that use pagination to retrieve fix amount of data at time.
+
+        Why CursorPagination?
+            -> Efficient for very large datasets.
+            -> Does not use expensive SQL OFFSET queries.
+            -> Faster when navigating deep into the dataset.
+            -> Prevents duplicate or skipped records if new data is inserted while users are paging.
+            -> Ideal for APIs with continuously changing data (e.g., social media feeds, logs, transactions).
+
+            Example configuration:
+
+                from rest_framework.pagination import CursorPagination
+
+                class StudentCursorPagination(CursorPagination):
+                    page_size = 10
+                    ordering = '-id'
+        
+        * PageNumberPagination *
+
+            Advantages
+
+                Very easy for users to understand.
+                Users can directly access a specific page (e.g., page 5).
+                Suitable for admin panels or small datasets.
+
+            Disadvantages
+
+                Uses LIMIT and OFFSET, which become slower as the page number increases.
+                Records can be duplicated or skipped if new rows are added or deleted while users are browsing.
+
+        * CursorPagination *
+
+            Advantages
+
+                Excellent performance on large datasets.
+                No costly OFFSET queries.
+                Provides consistent pagination even when data changes.
+                Scales well for high-traffic APIs.
+
+            Disadvantages
+
+                Cursor values are not human-readable.
+                Users cannot jump directly to page numbers.
+                Requires a unique and consistently ordered field (such as id or created_at).
+    
+    Question: Identify the specific gap in the current permission setup and explain how you would
+              implement object-level permission to ensure each customer can only access their own orders.
+    --------------------------------------------------------------------------------------------------------------
+    
+        --> The main gap is that the API likely uses view-level permissions (such as IsAuthenticated) but does not enforce object-level permissions.
+
+        For example:
+
+            from rest_framework.permissions import IsAuthenticated
+
+            class OrderViewSet(ModelViewSet):
+                queryset = Order.objects.all()
+                serializer_class = OrderSerializer
+                permission_classes = [IsAuthenticated] 
+            
+            This only checks whether the user is logged in. It does not verify whether the requested order belongs to that user.
+
+            As a result:
+
+                Customer A can request /orders/1/
+                If Order 1 belongs to Customer B, Customer A can still access it (provided they are authenticated).
+
+            This is a security issue known as Insecure Direct Object Reference (IDOR).
+        
+        Implementing Object-Level Permission
+
+            Create a custom permission class:
+
+                from rest_framework.permissions import BasePermission
+
+                class IsOrderOwner(BasePermission):
+                    def has_object_permission(self, request, view, obj):
+                        return obj.customer == request.user
+
+            Then apply it to the view:
+
+                from rest_framework.viewsets import ModelViewSet
+
+                class OrderViewSet(ModelViewSet):
+                    queryset = Order.objects.all()
+                    serializer_class = OrderSerializer
+                    permission_classes = [IsAuthenticated, IsOrderOwner] 
+
+                    def get_queryset(self):
+                        return Order.objects.filter(customer=self.request.user)
+
+        ==> The missing security control is object-level authorization. While IsAuthenticated confirms that a 
+            user is logged in, it does not verify ownership of an order. By combining a custom object-level 
+            permission (IsOrderOwner) with a filtered get_queryset(), each customer can only view, update, 
+            or delete their own orders, preventing unauthorized access to other customers' data.
+    
+    Question: Describe how you would integrate the Google Maps Geocoding API into a DRF view to
+              convert an address string into coordinates and use those coordinates to return nearby
+              restaurant results.
+    --------------------------------------------------------------------------------------------------------------
+        --> To integrate the Google Maps Geocoding API into a Django REST Framework (DRF) view, you would perform two main steps:
+
+                Convert the address into latitude and longitude using the Geocoding API.
+                Use those coordinates to find nearby restaurants, either through the Google Places API or your own database.
+            
+            Step 1: Configure the API Key
+
+                In settings.py:
+
+                GOOGLE_MAPS_API_KEY = "YOUR_API_KEY"
+            
+            Step 2: Create the DRF View 
+
+                import requests
+                from django.conf import settings
+                from rest_framework.decorators import api_view
+                from rest_framework.response import Response
+
+                @api_view(['GET'])
+                def nearby_restaurants(request):
+                    address = request.query_params.get("address")
+
+                    if not address:
+                        return Response({"error": "Address is required"}, status=400)
+
+                    # Geocoding API
+                    geo_url = "https://maps.googleapis.com/maps/api/geocode/json"
+
+                    geo_response = requests.get(
+                        geo_url,
+                        params={
+                            "address": address,
+                            "key": settings.GOOGLE_MAPS_API_KEY
+                        }
+                    ).json()
+
+                    if geo_response["status"] != "OK":
+                        return Response({"error": "Invalid address"}, status=400)
+
+                    location = geo_response["results"][0]["geometry"]["location"]
+
+                    latitude = location["lat"]
+                    longitude = location["lng"]
+
+            Step 3: Search Nearby Restaurants   
+                
+                places_url = "https://maps.googleapis.com/maps/api/place/nearbysearch/json"
+
+                places_response = requests.get(
+                    places_url,
+                    params={
+                        "location": f"{latitude},{longitude}",
+                        "radius": 2000,
+                        "type": "restaurant",
+                        "key": settings.GOOGLE_MAPS_API_KEY
+                    }
+                ).json()
+
+                return Response({
+                    "address": address,
+                    "latitude": latitude,
+                    "longitude": longitude,
+                    "restaurants": places_response["results"]
+                })
+        --> Benefits of This Approach
+                Converts a human-readable address into precise geographic coordinates.
+                Returns restaurants close to the specified location.
+                Provides flexible search options such as radius, restaurant type, ratings, or opening status.
+                Works well for food delivery, travel, and location-based recommendation applications.
+
+
+******************************************************************************************************************
+                            Section B — Practical Coding Tasks
+******************************************************************************************************************
+
+    Task 1: Food Category Listing API
+    --------------------------------------------------------------------------------------------------------------
+
+        Step 1: Create the Category Model
+
+            models.py
+
+            from django.db import models
+
+            class Category(models.Model):
+                name = models.CharField(max_length=100)
+                description = models.TextField()
+
+                def __str__(self):
+                    return self.name
+
+        Step 2: Run Migrations
+            python manage.py makemigrations
+            python manage.py migrate
+
+        Step 3: Create the Serializer
+
+            serializers.py
+
+            from rest_framework import serializers
+            from .models import Category
+
+            class CategorySerializer(serializers.ModelSerializer):
+                class Meta:
+                    model = Category
+                    fields = ['id', 'name', 'description']
+
+        Step 4: Create the ListAPIView
+
+            views.py
+
+            from rest_framework import generics
+            from .models import Category
+            from .serializers import CategorySerializer
+
+            class CategoryListAPIView(generics.ListAPIView):
+                queryset = Category.objects.all()
+                serializer_class = CategorySerializer
+
+            ListAPIView is a generic DRF view that provides a read-only endpoint for listing objects.
+
+        Step 5: Register the URL
+
+            urls.py
+
+            from django.urls import path
+            from .views import CategoryListAPIView
+
+            urlpatterns = [
+                path('api/categories/', CategoryListAPIView.as_view(), name='category-list'),
+            ]
+    
+    Task 2: Menu Item CRUD API
+    --------------------------------------------------------------------------------------------------------------
+
+        Step 1: Create the MenuItem Model
+
+            models.py
+
+            from django.db import models
+
+            class Category(models.Model):
+                name = models.CharField(max_length=100)
+                description = models.TextField()
+
+                def __str__(self):
+                    return self.name
+
+
+            class MenuItem(models.Model):
+                name = models.CharField(max_length=100)
+                price = models.DecimalField(max_digits=10, decimal_places=2)
+                category = models.ForeignKey(
+                    Category,
+                    on_delete=models.CASCADE,
+                    related_name="menu_items"
+                )
+                is_available = models.BooleanField(default=True)
+
+                def __str__(self):
+                    return self.name
+
+        Step 2: Run Migrations
+
+            python manage.py makemigrations
+            python manage.py migrate
+
+        Step 3: Create the Serializer
+
+            serializers.py
+
+            from rest_framework import serializers
+            from .models import MenuItem
+
+            class MenuItemSerializer(serializers.ModelSerializer):
+
+                class Meta:
+                    model = MenuItem
+                    fields = "__all__"
+
+                def validate_price(self, value):
+                    if value <= 0:
+                        raise serializers.ValidationError(
+                            "Price must be greater than 0."
+                        )
+                    return value
+            How Validation Works
+
+            When a client sends a request:
+
+            {
+                "name": "Burger",
+                "price": -50,
+                "category": 1,
+                "is_available": true
+            }
+
+            The serializer automatically calls:
+
+            validate_price(value)
+
+            Since -50 <= 0, it raises:
+
+            {
+                "price": [
+                    "Price must be greater than 0."
+                ]
+            }
+
+            DRF returns 400 Bad Request.
+
+        Step 4: Create the Views
+
+            views.py
+
+            from rest_framework import generics
+            from .models import MenuItem
+            from .serializers import MenuItemSerializer
+
+
+            class MenuItemListCreateAPIView(generics.ListCreateAPIView):
+                queryset = MenuItem.objects.all()
+                serializer_class = MenuItemSerializer
+
+
+            class MenuItemRetrieveUpdateDestroyAPIView(
+                generics.RetrieveUpdateDestroyAPIView
+            ):
+                queryset = MenuItem.objects.all()
+                serializer_class = MenuItemSerializer
+
+        Step 5: Register URLs
+
+            urls.py
+
+            from django.urls import path
+            from .views import (
+                MenuItemListCreateAPIView,
+                MenuItemRetrieveUpdateDestroyAPIView,
+            )
+
+            urlpatterns = [
+                path(
+                    "api/menu-items/",
+                    MenuItemListCreateAPIView.as_view(),
+                    name="menu-list-create",
+                ),
+                path(
+                    "api/menu-items/<int:pk>/",
+                    MenuItemRetrieveUpdateDestroyAPIView.as_view(),
+                    name="menu-detail",
+                ),
+            ]
+
+    Task 3: Order Listing with ViewSets, Router, and Pagination
+    --------------------------------------------------------------------------------------------------------------
+
+        Step 1: Create the Order Model
+
+            models.py
+
+            from django.db import models
+
+            class Order(models.Model):
+
+                STATUS_CHOICES = [
+                    ("pending", "Pending"),
+                    ("confirmed", "Confirmed"),
+                    ("delivered", "Delivered"),
+                ]
+
+                customer_name = models.CharField(max_length=100)
+                item = models.CharField(max_length=100)
+                quantity = models.IntegerField()
+                status = models.CharField(
+                    max_length=20,
+                    choices=STATUS_CHOICES,
+                    default="pending"
+                )
+
+                def __str__(self):
+                    return f"{self.customer_name} - {self.item}"
+
+        Step 2: Run Migrations
+
+            python manage.py makemigrations
+            python manage.py migrate
+            
+        Step 3: Create the Serializer
+
+            serializers.py
+
+            from rest_framework import serializers
+            from .models import Order
+
+            class OrderSerializer(serializers.ModelSerializer):
+
+                class Meta:
+                    model = Order
+                    fields = "__all__"
+
+        Step 4: Configure Pagination
+
+            settings.py
+
+            REST_FRAMEWORK = {
+                "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+                "PAGE_SIZE": 5,
+            }
+
+            This enables PageNumberPagination globally, limiting each page to 5 orders.
+
+        Step 5: Create the ModelViewSet
+
+            views.py
+
+            from rest_framework.viewsets import ModelViewSet
+            from .models import Order
+            from .serializers import OrderSerializer
+
+            class OrderViewSet(ModelViewSet):
+                serializer_class = OrderSerializer
+
+                def get_queryset(self):
+                    queryset = Order.objects.all()
+
+                    status = self.request.query_params.get("status")
+
+                    if status:
+                        queryset = queryset.filter(status=status)
+
+                    return queryset
+        
+        Step 6: Register the ViewSet with DefaultRouter
+
+            urls.py
+            
+            from django.urls import include, path
+            from rest_framework.routers import DefaultRouter
+            from .views import OrderViewSet
+
+            router = DefaultRouter()
+            router.register(r"orders", OrderViewSet, basename="orders")
+
+            urlpatterns = [
+                path("api/", include(router.urls)),
+            ]
+
+    Task 4: Token-Authenticated Order Placement
+    --------------------------------------------------------------------------------------------------------------
+
+        Step 1: Enable Token Authentication
+
+            Install DRF token authentication (if not already installed):
+
+            pip install djangorestframework
+
+            Add the app in settings.py:
+
+            INSTALLED_APPS = [
+                ...
+                "rest_framework",
+                "rest_framework.authtoken",
+            ]
+
+            Configure DRF authentication:
+
+                REST_FRAMEWORK = {
+                    "DEFAULT_AUTHENTICATION_CLASSES": [
+                        "rest_framework.authentication.TokenAuthentication",
+                    ],
+                    "DEFAULT_PERMISSION_CLASSES": [
+                        "rest_framework.permissions.AllowAny",
+                    ],
+                }
+            Run migrations:
+
+                python manage.py migrate
+        
+        Step 2: Update the Order Model
+
+            Associate each order with the authenticated user.
+
+            models.py
+
+            from django.conf import settings
+            from django.db import models
+
+            class Order(models.Model):
+
+                STATUS_CHOICES = [
+                    ("pending", "Pending"),
+                    ("confirmed", "Confirmed"),
+                    ("delivered", "Delivered"),
+                ]
+
+                customer = models.ForeignKey(
+                    settings.AUTH_USER_MODEL,
+                    on_delete=models.CASCADE,
+                    related_name="orders"
+                )
+                customer_name = models.CharField(max_length=100)
+                item = models.CharField(max_length=100)
+                quantity = models.IntegerField()
+                status = models.CharField(
+                    max_length=20,
+                    choices=STATUS_CHOICES,
+                    default="pending"
+                )
+
+                def __str__(self):
+                    return self.customer_name
+
+            Run migrations:
+
+            python manage.py makemigrations
+            python manage.py migrate
+        
+        Step 3: Generate Token for a User
+
+            Using the Django shell:
+
+            python manage.py shell
+            from django.contrib.auth.models import User
+            from rest_framework.authtoken.models import Token
+
+            user = User.objects.get(username="john")
+            token, created = Token.objects.get_or_create(user=user)
+
+            print(token.key)
+
+            Example token:
+
+                5f34a1d9e0c4ab123456789abcdef123456789ab
+        
+        Step 4: Serializer
+
+            serializers.py
+
+            from rest_framework import serializers
+            from .models import Order
+
+            class OrderSerializer(serializers.ModelSerializer):
+
+                class Meta:
+                    model = Order
+                    fields = "__all__"
+                    read_only_fields = ["customer"] 
+        
+        Step 5: Create the Protected API View
+
+            views.py
+
+            from rest_framework import status
+            from rest_framework.generics import ListCreateAPIView
+            from rest_framework.permissions import IsAuthenticated
+            from rest_framework.response import Response
+
+            from .models import Order
+            from .serializers import OrderSerializer
+
+
+            class PlaceOrderAPIView(ListCreateAPIView):
+                serializer_class = OrderSerializer
+                permission_classes = [IsAuthenticated]
+
+                def get_queryset(self):
+                    return Order.objects.filter(customer=self.request.user)
+
+                def perform_create(self, serializer):
+                    serializer.save(
+                        customer=self.request.user,
+                        customer_name=self.request.user.username
+                    )
+
+                def handle_exception(self, exc):
+                    response = super().handle_exception(exc)
+
+                    if response is not None and response.status_code == 401:
+                        response.data = {
+                            "message": "Authentication credentials were not provided."
+                        }
+
+                    return response
+        
+        Step 6: URLs
+
+            urls.py
+
+            from django.urls import path
+            from .views import PlaceOrderAPIView
+
+            urlpatterns = [
+                path(
+                    "api/my-orders/",
+                    PlaceOrderAPIView.as_view(),
+                    name="my-orders"
+                ),
+            ]
+
+
+******************************************************************************************************************
+                            Section C — Mini Capstone Project
+******************************************************************************************************************
+
